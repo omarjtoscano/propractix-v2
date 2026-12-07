@@ -12,8 +12,22 @@ import java.util.UUID;
 /** Pre-tenant records are accessible only to the owning process; never a public lookup/poll. */
 public interface CompanyOnboardingRepository {
     void insert(PendingSubmission submission);
-    Optional<PendingSubmission> findForProcess(OnboardingId onboardingId);
-    Optional<PendingSubmission> findForTenant(TenantId tenantId, OnboardingId onboardingId);
+    Optional<LoadedSubmission> findForProcess(OnboardingId onboardingId);
+    Optional<LoadedSubmission> findForTenant(TenantId tenantId, OnboardingId onboardingId);
+
+    /** Additional internal capabilities, separate from the pre-tenant submit writer. */
+    interface Lifecycle {
+        void createFrom(OnboardingId id, long expectedVersion, CompanyRepository.ScopedCompany preparation);
+        java.util.List<OnboardingId> listForTenant(TenantId tenant, int offset, int limit);
+        void recordRouting(TenantId tenant, OnboardingId id, long expectedVersion,
+                com.propractix.organization.domain.model.EmailDomainRoutingResult result);
+    }
+
+    record LoadedSubmission(UUID operationId, CompanyOnboarding onboarding, String administratorName,
+            TaxIdentityProtectionPort.StoredTaxIdentity storedTaxIdentity, PrivacyEvidence privacyEvidence,
+            Continuation continuation, long rowVersion) {
+        @Override public String toString() { return "LoadedSubmission[redacted]"; }
+    }
 
     enum Continuation { AWAIT_IDENTITY, COMPANY_REVIEW_REQUIRED }
 

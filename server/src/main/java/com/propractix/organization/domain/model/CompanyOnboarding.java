@@ -42,6 +42,28 @@ public final class CompanyOnboarding {
         this.lastChangedAt = submittedAt;
     }
 
+    /** Rehydrates the admitted snapshot without evaluating today's catalogs. */
+    public static CompanyOnboarding restore(OnboardingId id, CompanyProfile profile, EmailAddress email,
+            PolicyReference policy, LocaleCode locale, Instant submitted, Instant expires, Instant changed,
+            Status status, long version, Optional<TenantId> tenant, Optional<EmailDomainRoutingResult> routing) {
+        Objects.requireNonNull(status);
+        Objects.requireNonNull(tenant);
+        if (version < 0 || !expires.isAfter(submitted) || changed.isBefore(submitted)
+                || ((status == Status.EMAIL_PENDING || status == Status.READY) && tenant.isEmpty())
+                || ((status == Status.SUBMITTED || status == Status.IDENTITY_PENDING) && tenant.isPresent())
+                || (status == Status.EXPIRED && changed.isBefore(expires))) {
+            throw new IllegalArgumentException("Invalid onboarding snapshot");
+        }
+        var result = new CompanyOnboarding(Objects.requireNonNull(id), Objects.requireNonNull(profile),
+                Objects.requireNonNull(email), Objects.requireNonNull(policy), Objects.requireNonNull(locale), submitted, expires);
+        result.status = status;
+        result.version = version;
+        result.lastChangedAt = changed;
+        result.tenantId = tenant;
+        result.routingResult = Objects.requireNonNull(routing);
+        return result;
+    }
+
     public static CompanyOnboarding submit(OnboardingId id, CompanyProfile profile, EmailAddress email,
             CompanyEmailAdmissionPolicy admission, CompanyRegistrationPolicy registration,
             Instant at, Duration validity) {

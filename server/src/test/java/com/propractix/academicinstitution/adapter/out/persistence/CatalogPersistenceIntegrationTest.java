@@ -99,7 +99,7 @@ class CatalogPersistenceIntegrationTest {
         assertEquals(16, jdbcTemplate.queryForObject(
                 "SELECT current_setting('server_version_num')::integer / 10000", Integer.class));
         assertEquals(2, jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE success", Integer.class));
+                "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1', '2')", Integer.class));
         assertEquals(2, jdbcTemplate.queryForObject(
                 """
                 SELECT count(*)
