@@ -7,8 +7,10 @@ import java.util.Optional;
 
 /** Internal, trusted tenant scope only. No unscoped get or caller-supplied body authority. */
 public interface CompanyRepository {
-    Optional<ScopedCompany> find(TenantId tenantId);
+    Optional<LoadedCompany> find(TenantId tenantId);
     void insert(ScopedCompany company);
+
+    record LoadedCompany(TenantId tenantId, Company company, TaxIdentityProtectionPort.StoredTaxIdentity storedTaxIdentity, long rowVersion) {}
 
     /** Rejects a cross-tenant write at the application boundary before reaching an adapter. */
     record ScopedCompany(TenantId tenantId, Company company,

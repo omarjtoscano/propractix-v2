@@ -23,8 +23,7 @@ import com.propractix.organization.application.port.out.OnboardingAudit;
 import com.propractix.organization.application.port.out.OnboardingDependencyUnavailable;
 import com.propractix.organization.application.port.out.OnboardingIds;
 import com.propractix.organization.application.port.out.OnboardingUnitOfWork;
-import com.propractix.organization.application.port.out.TaxIdentityProtectionPort.Fingerprint;
-import com.propractix.organization.application.port.out.TaxIdentityProtectionPort.ProtectedTaxIdentity;
+import com.propractix.organization.application.port.out.TaxIdentityProtectionPort.*;
 import com.propractix.organization.application.service.SubmitCompanyOnboardingService;
 import com.propractix.organization.domain.model.CompanyName;
 import com.propractix.organization.domain.model.CompanyOnboarding;
@@ -71,9 +70,10 @@ class SubmitCompanyOnboardingServiceTest {
     static final Reference REFERENCE = new Reference("local-synthetic-company-onboarding", "2026-11-02.1");
     // Synthetic metadata only, not the hash of a materialized or approved local notice fixture.
     static final ContentHash CONTENT_HASH = new ContentHash("a".repeat(64));
-    static final ProtectedTaxIdentity PROTECTED = new ProtectedTaxIdentity("synthetic-encryption-v1", "test-ciphertext",
-            List.of(new Fingerprint("synthetic-hmac-v2", "test-index-v2"),
-                    new Fingerprint("synthetic-hmac-v1", "test-index-v1")));
+    static final ProtectedTaxIdentity PROTECTED = new ProtectedTaxIdentity("synthetic-encryption-v1",
+            new TransientTaxCiphertext("test-ciphertext"), new FingerprintBatch(
+            new TaxKeySetSnapshot(1, List.of("synthetic-hmac-v1", "synthetic-hmac-v2")),
+            List.of(new Fingerprint("synthetic-hmac-v1", "1".repeat(64)), new Fingerprint("synthetic-hmac-v2", "2".repeat(64)))));
 
     @Test
     void storesAuthoritativeEvidenceAndPendingIntentWithoutProvisioningOrTenant() {
@@ -518,7 +518,7 @@ class SubmitCompanyOnboardingServiceTest {
                     (country, type, fingerprints) -> {
                         call("match");
                         beforeMatch.run();
-                        assertThat(fingerprints).containsExactlyElementsOf(PROTECTED.fingerprints());
+                        assertThat(fingerprints).isSameAs(PROTECTED.batch());
                         return companyMatch;
                     }, routing, this,
                     event -> { call("outbox"); events.add(event); },
@@ -582,13 +582,15 @@ class SubmitCompanyOnboardingServiceTest {
         }
 
         @Override
-        public Optional<PendingSubmission> findForProcess(OnboardingId id) {
-            return submissions.stream().filter(s -> s.onboarding().id().equals(id)).findFirst();
+        public Optional<LoadedSubmission> findForProcess(OnboardingId id) {
+            return submissions.stream().filter(s -> s.onboarding().id().equals(id)).findFirst().map(s -> new LoadedSubmission(s.operationId(), s.onboarding(), s.administratorName(),
+                    new StoredTaxIdentity(new RowBoundTaxCiphertext("synthetic", id.value(), "test-stored"), PROTECTED.batch().fingerprints()),
+                    s.privacyEvidence(), s.continuation(), 0));
         }
 
         @Override
-        public Optional<PendingSubmission> findForTenant(TenantId tenantId, OnboardingId id) {
-            return findForProcess(id).filter(s -> s.belongsTo(tenantId));
+        public Optional<LoadedSubmission> findForTenant(TenantId tenantId, OnboardingId id) {
+            return findForProcess(id).filter(s -> s.onboarding().tenantId().filter(tenantId::equals).isPresent());
         }
 
         @Override

@@ -1,9 +1,9 @@
 # I1-H03 E3 — Propuesta de persistencia, privacidad y protección fiscal
 
-- Fecha: 2026-11-08.
+- Fecha del diseño: 2026-11-08. Los estados de este documento corresponden a su aprobación. El PO autorizó la implementación local de E3 el 2026-12-04 desde `c8ae00a9a593e4d35bdd4c23246409b3f694883f`. [Plan vigente](i1-h03-execution-plan.md#e3--persistencia-de-organización-privacidad-y-protección-fiscal).
 - Estado del diseño local: **`APPROVED`**, por aprobación expresa del Product Owner el 2026-11-08 sobre `67bc1eb182eaf294173356b825d3ad567777acdd`; sin materialización ni autorización de implementación E3.
 - Autorización histórica del PO: preparar exclusivamente este diseño documental, commit, push y Draft PR hacia `increment/01-company-identity-catalog`, sin merge.
-- Autorización vigente del PO: registrar la aprobación en este diseño, plan H03, AGENTS.md y cuerpo de la misma Draft PR #26; validar enlaces/diff, commit y push en la misma rama, sin merge. [Registro de aprobación y alcance](#10-aprobación-expresa-del-po--2026-11-08).
+- Autorización documental del PO en esa fecha: registrar la aprobación en este diseño, plan H03, AGENTS.md y cuerpo de la misma Draft PR #26; validar enlaces/diff, commit y push en la misma rama, sin merge. [Registro de aprobación y alcance](#10-aprobación-expresa-del-po--2026-11-08).
 - Rama: `docs/i1-h03-e3-persistence-design`, desde el incremento actualizado en `9409b77da81a715a4256c195f2c02bc0e04a4b9f`.
 - E2 integrada mediante ese commit ([PR #25](https://github.com/omarjtoscano/propractix-v2/pull/25)), confirmada expresamente por el PO el 2026-11-08. La aceptación funcional permanece sobre `7bd2fed1d06e9a45a041beeb59bb710018247a06`; no se sustituye su evidencia.
 - H03 `IN_PROGRESS`; E1/E2 `ACCEPTED`; implementación E3 y posteriores `NOT_AUTHORIZED / NOT_STARTED`. Preparar una propuesta no inicia la entrega E3.

@@ -121,7 +121,7 @@ public final class SubmitCompanyOnboardingService implements SubmitCompanyOnboar
         }
         var tax = taxProtection.protect(command.profile().registeredCountry(), command.profile().taxIdentifier());
         boolean companyMatch = companyIdentity.exists(command.profile().registeredCountry(),
-                command.profile().taxIdentifier().type(), tax.fingerprints());
+                command.profile().taxIdentifier().type(), tax.batch());
         CompanyOnboarding onboarding = CompanyOnboarding.submit(ids.nextOnboardingId(), command.profile(),
                 command.administratorEmail(), policy.admission(), policy.registration(), at, policy.validity());
         onboarding.awaitIdentity(at);

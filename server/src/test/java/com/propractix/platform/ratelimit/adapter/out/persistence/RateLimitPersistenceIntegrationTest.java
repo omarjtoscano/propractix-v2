@@ -65,7 +65,7 @@ class RateLimitPersistenceIntegrationTest {
         jdbc = new JdbcTemplate(dataSource);
         // The applied V1 checksum remains unchanged by the forward migration.
         String checksum = jdbc.queryForObject("SELECT checksum::text FROM flyway_schema_history WHERE version = '1'", String.class);
-        var flyway = Flyway.configure().dataSource(dataSource).load();
+        var flyway = Flyway.configure().dataSource(dataSource).target("2").load();
         assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
         flyway.validate();
         assertThat(jdbc.queryForObject("SELECT checksum::text FROM flyway_schema_history WHERE version = '1'", String.class))
