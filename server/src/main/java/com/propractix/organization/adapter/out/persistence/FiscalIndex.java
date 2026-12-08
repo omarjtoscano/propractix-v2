@@ -54,7 +54,7 @@ final class FiscalIndex implements TaxIdentityProtectionPort, CompanyIdentityLoo
     }
 
     @Override public ProtectedTaxIdentity protect(CountryCode country, TaxIdentifier tax) {
-        return keys.prepare(tx.run(() -> snapshot(Lock.NONE)), country, tax);
+        return keys.prepare(tx.read(() -> snapshot(Lock.NONE)), country, tax);
     }
 
     void fence(FingerprintBatch batch) {
@@ -62,7 +62,7 @@ final class FiscalIndex implements TaxIdentityProtectionPort, CompanyIdentityLoo
     }
 
     @Override public boolean exists(CountryCode country, String type, FingerprintBatch batch) {
-        return tx.run(() -> {
+        return tx.read(() -> {
             fence(batch);
             return matches(country, type, batch);
         });

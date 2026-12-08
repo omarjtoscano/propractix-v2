@@ -82,20 +82,20 @@ final class OrganizationStore implements CompanyRepository, CompanyOnboardingRep
     }
 
     @Override public Optional<LoadedCompany> find(TenantId tenant) {
-        return tx.run(() -> Optional.ofNullable(em.find(CompanyRow.class, tenant.value(), LockModeType.PESSIMISTIC_READ))
+        return tx.read(() -> Optional.ofNullable(em.find(CompanyRow.class, tenant.value(), LockModeType.PESSIMISTIC_READ))
                 .map(row -> new LoadedCompany(tenant, Company.selfDeclared(tenant, row.profile(keys), new LocaleCode(row.initialLocale)),
                         historical(row), row.rowVersion)));
     }
 
     @Override public Optional<LoadedSubmission> findForProcess(OnboardingId id) {
-        return tx.run(() -> em.createQuery("""
+        return tx.read(() -> em.createQuery("""
                 from SubmissionRow where onboardingId=:id and piiPurgedAt is null
                 """, SubmissionRow.class).setParameter("id", id.value()).setLockMode(LockModeType.PESSIMISTIC_READ)
                 .getResultList().stream().findFirst().map(row -> row.loaded(keys, historical(row))));
     }
 
     @Override public Optional<LoadedSubmission> findForTenant(TenantId tenant, OnboardingId id) {
-        return tx.run(() -> tenantRow(tenant, id, LockModeType.PESSIMISTIC_READ).map(row -> row.loaded(keys, historical(row))));
+        return tx.read(() -> tenantRow(tenant, id, LockModeType.PESSIMISTIC_READ).map(row -> row.loaded(keys, historical(row))));
     }
 
     private Optional<SubmissionRow> tenantRow(TenantId tenant, OnboardingId id, LockModeType lock) {
@@ -106,7 +106,7 @@ final class OrganizationStore implements CompanyRepository, CompanyOnboardingRep
     }
 
     @Override public List<OnboardingId> listForTenant(TenantId tenant, int offset, int limit) {
-        return tx.run(() -> em.createQuery("""
+        return tx.read(() -> em.createQuery("""
                 select onboardingId from SubmissionRow where tenantId=:tenant and piiPurgedAt is null order by onboardingId
                 """, UUID.class).setParameter("tenant", tenant.value()).setFirstResult(offset).setMaxResults(limit)
                 .getResultList().stream().map(OnboardingId::new).toList());

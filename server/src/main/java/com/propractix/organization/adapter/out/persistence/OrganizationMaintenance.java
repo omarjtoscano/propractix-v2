@@ -123,6 +123,43 @@ final class OrganizationMaintenance {
         });
     }
 
+    private static List<String> encryptedFields(FiscalIndex.Owner owner) {
+        var fields = new ArrayList<>(List.of("legal_name_encrypted", "trade_name_encrypted", "tax_identifier_encrypted"));
+        if (owner == FiscalIndex.Owner.ONBOARDING) {
+            fields.addAll(List.of("administrator_name_encrypted", "administrator_email_encrypted"));
+        }
+        return fields;
+    }
+
+    /** Local rotation ceremony: old writers are drained before switching the process keyring. */
+    OrganizationKeys retireEncryptionKey(String version) {
+        var remaining = keys.withoutDecryptionKey(version);
+        return tx.read(() -> {
+            db.execute("LOCK TABLE organization_company, organization_company_onboarding IN SHARE MODE");
+            for (var owner : FiscalIndex.Owner.values()) {
+                var fields = encryptedFields(owner);
+                String sql = "SELECT " + owner.id + ", registered_country, tax_identifier_type, "
+                        + String.join(", ", fields) + " FROM " + owner.table;
+                db.query(connection -> {
+                    var statement = connection.prepareStatement(sql);
+                    statement.setFetchSize(128);
+                    return statement;
+                }, (org.springframework.jdbc.core.RowCallbackHandler) row -> {
+                    UUID id = row.getObject(owner.id, UUID.class);
+                    for (String field : fields) {
+                        byte[] envelope = row.getBytes(field);
+                        if (envelope != null) {
+                            var aad = remaining.rowContext(owner.table, id, field,
+                                    row.getString("registered_country"), row.getString("tax_identifier_type"));
+                            remaining.open(envelope, aad, null);
+                        }
+                    }
+                });
+            }
+            return remaining;
+        });
+    }
+
     void reencrypt(FiscalIndex.Owner owner, UUID id, long expectedVersion) {
         tx.run(() -> {
             String live = owner == FiscalIndex.Owner.ONBOARDING ? " AND pii_purged_at IS NULL" : "";
@@ -130,11 +167,9 @@ final class OrganizationMaintenance {
                     + live + " FOR UPDATE", id, expectedVersion);
             if (rows.isEmpty()) throw new OrganizationTransaction.Conflict();
             var row = rows.getFirst();
-            var fields = new ArrayList<>(List.of("legal_name_encrypted", "trade_name_encrypted", "tax_identifier_encrypted"));
-            if (owner == FiscalIndex.Owner.ONBOARDING) fields.addAll(List.of("administrator_name_encrypted", "administrator_email_encrypted"));
             var assignments = new ArrayList<String>();
             var args = new ArrayList<>();
-            for (String field : fields) {
+            for (String field : encryptedFields(owner)) {
                 byte[] old = (byte[]) row.get(field);
                 if (old == null) continue;
                 byte[] aad = keys.rowContext(owner.table, id, field, (String) row.get("registered_country"), (String) row.get("tax_identifier_type"));

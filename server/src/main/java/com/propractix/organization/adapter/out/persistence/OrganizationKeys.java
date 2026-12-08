@@ -12,6 +12,7 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Map;
@@ -52,6 +53,15 @@ final class OrganizationKeys {
         SecretKey key = ring.get(id);
         if (key == null) throw new OnboardingDependencyUnavailable();
         return key;
+    }
+
+    OrganizationKeys withoutDecryptionKey(String retiredVersion) {
+        if (writeVersion.equals(retiredVersion) || !encryption.containsKey(retiredVersion)) {
+            throw new IllegalArgumentException("Expected a configured read-only encryption key");
+        }
+        var remaining = new HashMap<>(encryption);
+        remaining.remove(retiredVersion);
+        return new OrganizationKeys(environment, writeVersion, remaining, search);
     }
 
     void requireAvailable(TaxKeySetSnapshot snapshot) {

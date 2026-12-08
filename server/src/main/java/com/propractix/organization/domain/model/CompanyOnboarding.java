@@ -48,10 +48,16 @@ public final class CompanyOnboarding {
             Status status, long version, Optional<TenantId> tenant, Optional<EmailDomainRoutingResult> routing) {
         Objects.requireNonNull(status);
         Objects.requireNonNull(tenant);
-        if (version < 0 || !expires.isAfter(submitted) || changed.isBefore(submitted)
-                || ((status == Status.EMAIL_PENDING || status == Status.READY) && tenant.isEmpty())
+        Objects.requireNonNull(routing);
+        boolean changedDuringValidity = changed.isBefore(expires);
+        if (!expires.isAfter(submitted) || changed.isBefore(submitted)
+                || (status == Status.EXPIRED ? changedDuringValidity : !changedDuringValidity)
+                || (version == 0 && !changed.equals(submitted))) {
+            throw new IllegalArgumentException("Invalid onboarding snapshot");
+        }
+        if (((status == Status.EMAIL_PENDING || status == Status.READY) && tenant.isEmpty())
                 || ((status == Status.SUBMITTED || status == Status.IDENTITY_PENDING) && tenant.isPresent())
-                || (status == Status.EXPIRED && changed.isBefore(expires))) {
+                || !reachableVersion(status, version, tenant.isPresent(), routing.isPresent())) {
             throw new IllegalArgumentException("Invalid onboarding snapshot");
         }
         var result = new CompanyOnboarding(Objects.requireNonNull(id), Objects.requireNonNull(profile),
@@ -60,8 +66,23 @@ public final class CompanyOnboarding {
         result.version = version;
         result.lastChangedAt = changed;
         result.tenantId = tenant;
-        result.routingResult = Objects.requireNonNull(routing);
+        result.routingResult = routing;
         return result;
+    }
+
+    private static boolean reachableVersion(Status status, long version, boolean hasTenant, boolean hasRouting) {
+        int minimumTransitions = switch (status) {
+            case SUBMITTED -> 0;
+            case IDENTITY_PENDING -> 1;
+            case EMAIL_PENDING -> 2;
+            case READY -> 3;
+            case FAILED, EXPIRED -> hasTenant ? 3 : 1;
+        };
+        // A routing result proves at least one observation. Rechecks may have incremented the version again.
+        if (hasRouting) return version > minimumTransitions;
+        // A pre-tenant terminal snapshot may have passed through IDENTITY_PENDING.
+        if (!hasTenant && (status == Status.FAILED || status == Status.EXPIRED)) return version == 1 || version == 2;
+        return version == minimumTransitions;
     }
 
     public static CompanyOnboarding submit(OnboardingId id, CompanyProfile profile, EmailAddress email,

@@ -16,6 +16,15 @@ final class OrganizationTransaction {
         this.manager = manager;
     }
 
+    /** A lost acknowledgement on a query cannot have committed an onboarding write. */
+    <T> T read(Supplier<T> query) {
+        try {
+            return run(query);
+        } catch (OutcomeUncertain lostAcknowledgement) {
+            throw new OnboardingDependencyUnavailable();
+        }
+    }
+
     <T> T run(Supplier<T> operation) {
         final org.springframework.transaction.TransactionStatus transaction;
         try {

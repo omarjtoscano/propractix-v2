@@ -107,21 +107,32 @@ class CompanyPersistenceTest {
     }
 
     void configure(String writeVersion, Map<String,SecretKey> encryption, Map<String,SecretKey> hmac) {
+        configure(new OrganizationKeys("local-test",writeVersion,encryption,hmac));
+    }
+
+    void configure(OrganizationKeys keyring) {
         tx = new OrganizationTransaction(manager);
-        keys = new OrganizationKeys("local-test",writeVersion,encryption,hmac);
+        keys = keyring;
         fiscal = new FiscalIndex(db,keys,tx);
         store = new OrganizationStore(SharedEntityManagerCreator.createSharedEntityManager(emf), db, keys, fiscal, tx);
         maintenance = new OrganizationMaintenance(db,keys,fiscal,tx);
     }
 
     @AfterEach void teardown() throws Exception {
-        db.execute("""
-                TRUNCATE organization_company_onboarding_tax_fingerprint,organization_company_tax_fingerprint,
-                organization_company_onboarding,organization_company,organization_tax_key_set,
-                compliance_privacy_notice_text,compliance_privacy_notice
-                """);
-        try (var files = Files.list(secrets)) {
-            for (Path file : files.toList()) Files.delete(file);
+        eraseDataset();
+    }
+
+    private void eraseDataset() throws Exception {
+        try {
+            db.execute("""
+                    TRUNCATE organization_company_onboarding_tax_fingerprint,organization_company_tax_fingerprint,
+                    organization_company_onboarding,organization_company,organization_tax_key_set,
+                    compliance_privacy_notice_text,compliance_privacy_notice
+                    """);
+        } finally {
+            try (var files = Files.list(secrets)) {
+                for (Path file : files.toList()) Files.delete(file);
+            }
         }
         assertThat(secrets).isEmptyDirectory();
         assertThat(count(COMPANY.table) + count(ONBOARDING.table) + count(COMPANY.index()) + count(ONBOARDING.index())).isZero();
@@ -190,6 +201,24 @@ class CompanyPersistenceTest {
         assertThat(created.storedTaxIdentity().historicalFingerprints()).containsExactlyElementsOf(destination.protectedTaxIdentity().batch().fingerprints());
         db.update("UPDATE compliance_privacy_notice SET status='SUSPENDED'");
         assertThat(store.findForTenant(destination.tenantId(),id).orElseThrow().privacyEvidence()).isEqualTo(input.privacyEvidence());
+    }
+
+    @Test void p3_04_rejectsImpossibleSnapshotsDuringRepositoryRead() {
+        var input = prepare();
+        var id = input.onboarding().id();
+        store.insert(input);
+        assertThat(store.findForProcess(id).orElseThrow().onboarding().status())
+                .isEqualTo(CompanyOnboarding.Status.IDENTITY_PENDING);
+
+        db.update("UPDATE organization_company_onboarding SET aggregate_version=0 WHERE onboarding_id=?", id.value());
+        assertThatThrownBy(() -> store.findForProcess(id)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid onboarding snapshot");
+        db.update("""
+                UPDATE organization_company_onboarding SET status='FAILED', aggregate_version=3,
+                    last_changed_at=expires_at + interval '1 second' WHERE onboarding_id=?
+                """, id.value());
+        assertThatThrownBy(() -> store.findForProcess(id)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid onboarding snapshot");
     }
 
     @Test void p3_04_reloadsExplicitPreferenceAndAbsentTradeName() {
@@ -439,7 +468,7 @@ class CompanyPersistenceTest {
         maintenance.reencrypt(ONBOARDING,id,0);
         maintenance.reencrypt(COMPANY, company.tenantId().value(), 0);
         assertThatThrownBy(() -> maintenance.reencrypt(ONBOARDING,id,0)).isInstanceOf(OrganizationTransaction.Conflict.class);
-        configure("enc-v2",Map.of("enc-v2",enc.get("enc-v2")),search);
+        configure(maintenance.retireEncryptionKey("enc-v1"));
         var loaded = store.findForProcess(input.onboarding().id()).orElseThrow();
         assertThat(loaded.onboarding().profile()).isEqualTo(profile);
         assertThat(loaded.storedTaxIdentity().historicalFingerprints()).isEqualTo(stored.storedTaxIdentity().historicalFingerprints());
@@ -452,6 +481,35 @@ class CompanyPersistenceTest {
         configure("enc-v2",enc,Map.of());
         assertThatThrownBy(() -> store.insert(input)).isInstanceOf(OnboardingDependencyUnavailable.class);
         assertThatThrownBy(() -> new OrganizationKeys("local-test","missing",enc,search)).isInstanceOf(OnboardingDependencyUnavailable.class);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(FiscalIndex.Owner.class)
+    void p3_08_retirementChecksEveryEnvelopeAfterAnInterruptedRotation(FiscalIndex.Owner oldOwner) {
+        var submission = prepare();
+        var company = company(submission.onboarding());
+        store.insert(submission);
+        store.insert(company);
+        UUID id = oldOwner == COMPANY ? company.tenantId().value() : submission.onboarding().id().value();
+        String field = oldOwner == COMPANY ? "trade_name_encrypted" : "administrator_email_encrypted";
+        String predicate = " WHERE " + oldOwner.id + "=?";
+        byte[] oldEnvelope = db.queryForObject("SELECT " + field + " FROM " + oldOwner.table + predicate, byte[].class, id);
+        configure("enc-v2", enc, search);
+        maintenance.reencrypt(COMPANY, company.tenantId().value(), 0);
+        // Resume with a fresh process keyring after a committed batch and an interruption.
+        configure("enc-v2", enc, search);
+        assertThatThrownBy(() -> maintenance.retireEncryptionKey("enc-v1")).isInstanceOf(OnboardingDependencyUnavailable.class);
+        maintenance.reencrypt(ONBOARDING, submission.onboarding().id().value(), 0);
+        // Model the last dependent field, even when the tax identifier already uses v2.
+        db.update("UPDATE " + oldOwner.table + " SET " + field + "=?, row_version=row_version+1" + predicate, oldEnvelope, id);
+        assertThatThrownBy(() -> maintenance.retireEncryptionKey("enc-v1")).isInstanceOf(OnboardingDependencyUnavailable.class);
+        assertThat(store.findForProcess(submission.onboarding().id())).isPresent();
+        assertThat(store.find(company.tenantId())).isPresent();
+        maintenance.reencrypt(oldOwner, id, 2);
+        configure(maintenance.retireEncryptionKey("enc-v1"));
+        assertThat(store.findForProcess(submission.onboarding().id()).orElseThrow().administratorName())
+                .isEqualTo(submission.administratorName());
+        assertThat(store.find(company.tenantId()).orElseThrow().company().profile()).isEqualTo(company.company().profile());
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -555,7 +613,7 @@ class CompanyPersistenceTest {
         db.update("UPDATE organization_company_onboarding SET status='FAILED' WHERE onboarding_id=?",failed.onboarding().id().value());
         var destination = company(ready.onboarding());
         store.createFrom(ready.onboarding().id(),0,destination);
-        db.update("UPDATE organization_company_onboarding SET status='READY' WHERE onboarding_id=?",ready.onboarding().id().value());
+        db.update("UPDATE organization_company_onboarding SET status='READY',aggregate_version=aggregate_version+1 WHERE onboarding_id=?",ready.onboarding().id().value());
         assertThat(store.findForTenant(destination.tenantId(),ready.onboarding().id()).orElseThrow().onboarding().status())
                 .isEqualTo(CompanyOnboarding.Status.READY);
         // READY is eligible immediately, including before its 24-hour deletion deadline.
@@ -595,16 +653,11 @@ class CompanyPersistenceTest {
         var input = prepare();
         store.insert(input);
         var id = input.onboarding().id();
-        Instant datasetStarted = now.minus(VALIDITY).minusSeconds(1);
-        Instant originalDeadline = datasetStarted.plus(VALIDITY);
+        Instant originalDeadline = now.minusSeconds(1);
         deadline(id, originalDeadline);
-        // A later submission would still be live when the whole run reaches its hard deadline.
         store.insert(prepare());
-        String archive = "/tmp/e3-restore.dump";
         try {
-            pg("pg_dump","-U",POSTGRES.getUsername(),"-Fc","-f",archive,POSTGRES.getDatabaseName());
-            pg("createdb","-U",POSTGRES.getUsername(),"e3_restore");
-            pg("pg_restore","-U",POSTGRES.getUsername(),"-d","e3_restore",archive);
+            restoreCopy();
             var restoreSource = dataSource(POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(),"/e3_restore"));
             var restored = new JdbcTemplate(restoreSource);
             var boundary = new OrganizationTransaction(new org.springframework.jdbc.datasource.DataSourceTransactionManager(restoreSource));
@@ -618,29 +671,90 @@ class CompanyPersistenceTest {
                     Integer.class, id.value())).isZero();
             assertThat(restored.queryForObject("SELECT count(*) FROM organization_company_onboarding WHERE pii_purged_at IS NULL",
                     Integer.class)).isOne();
-            assertThat(restored.queryForObject("SELECT CURRENT_TIMESTAMP >= ?", Boolean.class,
-                    Timestamp.from(originalDeadline))).isTrue();
-            // The restore remains private and is destroyed below, including the later submission.
         } finally {
-            pg("dropdb","-U",POSTGRES.getUsername(),"--if-exists","e3_restore");
-            pg("rm","-f",archive);
+            destroyCopy();
         }
-        pg("test","!","-e",archive);
-        assertThat(db.queryForObject("SELECT count(*) FROM pg_database WHERE datname='e3_restore'",Integer.class)).isZero();
+        assertThat(restoreExists()).isFalse();
+        pg("test", "!", "-e", ARCHIVE);
+    }
+
+    private static final String ARCHIVE = "/tmp/e3-restore.dump";
+
+    private void restoreCopy() throws Exception {
+        pg("pg_dump", "-U", POSTGRES.getUsername(), "-Fc", "-f", ARCHIVE, POSTGRES.getDatabaseName());
+        pg("createdb", "-U", POSTGRES.getUsername(), "e3_restore");
+        pg("pg_restore", "-U", POSTGRES.getUsername(), "-d", "e3_restore", ARCHIVE);
+    }
+
+    private void destroyCopy() throws Exception {
+        try {
+            pg("dropdb", "-U", POSTGRES.getUsername(), "--if-exists", "e3_restore");
+        } finally {
+            pg("rm", "-f", ARCHIVE);
+        }
+    }
+
+    private boolean restoreExists() {
+        return db.queryForObject("SELECT EXISTS(SELECT FROM pg_database WHERE datname='e3_restore')", Boolean.class);
+    }
+
+    /** Test-run lifecycle. Restore always inherits the original run's start time. */
+    private final class LocalDataset implements AutoCloseable {
+        private final Instant deadline;
+
+        LocalDataset(Instant startedAt) {
+            deadline = startedAt.plus(Duration.ofDays(7));
+        }
+
+        void enforceRetention(Instant at) throws Exception {
+            if (!at.isBefore(deadline)) close();
+        }
+
+        @Override public void close() throws Exception {
+            try {
+                destroyCopy();
+            } finally {
+                eraseDataset();
+            }
+        }
+    }
+
+    @Test void p3_15_datasetDeadlineRemovesLiveSubmissionAndCopiesBeforeTeardown() throws Exception {
+        Instant startedAt = now;
+        Instant hardDeadline = startedAt.plus(Duration.ofDays(7));
+        try (var dataset = new LocalDataset(startedAt)) {
+            var younger = prepare(UUID.randomUUID().toString(), registration(), startedAt.plusSeconds(60), Optional.empty());
+            store.insert(younger);
+            assertThat(younger.onboarding().expiresAt()).isAfter(hardDeadline);
+            restoreCopy();
+            dataset.enforceRetention(hardDeadline.minusNanos(1000));
+            assertThat(store.findForProcess(younger.onboarding().id())).isPresent();
+            assertThat(restoreExists()).isTrue();
+            pg("test", "-s", ARCHIVE);
+            assertThat(secrets).isNotEmptyDirectory();
+
+            dataset.enforceRetention(hardDeadline);
+            assertThat(store.findForProcess(younger.onboarding().id())).isEmpty();
+            assertThat(count(ONBOARDING.index())).isZero();
+            assertThat(count("compliance_privacy_notice") + count("compliance_privacy_notice_text")
+                    + count("organization_tax_key_set")).isZero();
+            assertThat(restoreExists()).isFalse();
+            pg("test", "!", "-e", ARCHIVE);
+            assertThat(secrets).isEmptyDirectory();
+        }
     }
 
     static void pg(String... command) throws Exception {
         assertThat(POSTGRES.execInContainer(command).getExitCode()).as(command[0]).isZero();
     }
 
-    @Test void p3_16_lostCommitAcknowledgementDoesNotReplay() {
-        var attempts = new java.util.concurrent.atomic.AtomicInteger();
-        var lost = new org.springframework.jdbc.datasource.DelegatingDataSource(source) {
+    private DataSource losingCommitAcknowledgement(int atCommit, java.util.concurrent.atomic.AtomicInteger commits) {
+        return new org.springframework.jdbc.datasource.DelegatingDataSource(source) {
             @Override public java.sql.Connection getConnection() throws java.sql.SQLException {
                 var connection = super.getConnection();
                 return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
                         new Class<?>[]{java.sql.Connection.class}, (proxy,method,args) -> {
-                            if (method.getName().equals("commit")) {
+                            if (method.getName().equals("commit") && commits.incrementAndGet() == atCommit) {
                                 connection.commit();
                                 connection.close();
                                 throw new java.sql.SQLTransientConnectionException("commit acknowledgement lost");
@@ -650,6 +764,34 @@ class CompanyPersistenceTest {
                         });
             }
         };
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {1, 2})
+    void p3_16_lostAcknowledgementDuringPreparationReturnsUnavailable(int atCommit) {
+        var commits = new java.util.concurrent.atomic.AtomicInteger();
+        var lost = losingCommitAcknowledgement(atCommit, commits);
+        var boundary = new OrganizationTransaction(new org.springframework.jdbc.datasource.DataSourceTransactionManager(lost));
+        var index = new FiscalIndex(new JdbcTemplate(lost), keys, boundary);
+        var policy = new com.propractix.organization.application.port.out.CompanyOnboardingPolicyPort.Snapshot(
+                admission(), registration(), SyntheticNotice.JURISDICTION, VALIDITY, Duration.ofMinutes(1));
+        var submit = new com.propractix.organization.application.service.SubmitCompanyOnboardingService(
+                new LocalPrivacyNotices(db), (country, time) -> Optional.of(policy), index, index,
+                domain -> { throw new AssertionError("Unexpected routing"); }, store,
+                event -> { throw new AssertionError(); }, entry -> { throw new AssertionError(); },
+                writes -> { throw new AssertionError("Unexpected write boundary"); }, () -> now,
+                org.mockito.Mockito.mock(com.propractix.organization.application.port.out.OnboardingIds.class), Scope.LOCAL_TEST);
+        var result = submit.submit(new com.propractix.organization.application.command.SubmitCompanyOnboardingCommand(
+                profile(), "Ficticio", new EmailAddress("Test@company.test"), notice.reference(), UUID.randomUUID()));
+        assertThat(result).isInstanceOf(com.propractix.organization.application.port.in.SubmitCompanyOnboarding.TemporarilyUnavailable.class);
+        assertThat(commits.get()).isEqualTo(atCommit);
+        assertThat(count(ONBOARDING.table) + count(ONBOARDING.index()) + count(COMPANY.table) + count(COMPANY.index())).isZero();
+    }
+
+    @Test void p3_16_lostCommitAcknowledgementDoesNotReplay() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var commits = new java.util.concurrent.atomic.AtomicInteger();
+        var lost = losingCommitAcknowledgement(1, commits);
         var jdbc = new JdbcTemplate(lost);
         var boundary = new OrganizationTransaction(new org.springframework.jdbc.datasource.DataSourceTransactionManager(lost));
         assertThatThrownBy(() -> boundary.run(() -> {
@@ -657,6 +799,7 @@ class CompanyPersistenceTest {
             return jdbc.update("UPDATE organization_tax_key_set SET epoch=epoch+1");
         })).isInstanceOf(OrganizationTransaction.OutcomeUncertain.class);
         assertThat(attempts.get()).isOne();
+        assertThat(commits.get()).isOne();
         assertThat(db.queryForObject("SELECT epoch FROM organization_tax_key_set",Long.class)).isEqualTo(2);
     }
 }

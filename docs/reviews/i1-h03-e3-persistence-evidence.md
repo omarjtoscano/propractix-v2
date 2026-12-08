@@ -2,7 +2,23 @@
 
 El PO confirmó el 7 de diciembre de 2026 la implementación local desde `c8ae00a9a593e4d35bdd4c23246409b3f694883f` en `feature/i1-h03-e3-company-persistence`. E1 y E2 continúan `ACCEPTED`. H03 y E3 están `IN_PROGRESS`. E4 y posteriores están `NOT_AUTHORIZED / NOT_STARTED`. B0, P0, E0 y la entrada S0 de H03 siguen pendientes. CL0 permanece `PENDING`. El PO verificará CI, Trivy y Build OCI sobre el SHA publicado. [Diseño y matriz aprobados](../plans/i1-h03-e3-persistence-design.md)
 
-## Entorno y alcance de la ejecución
+## Correcciones de la revisión de `5d625bb` — 8 de diciembre de 2026
+
+| Hallazgo | Prueba discriminante |
+|---|---|
+| Acuse perdido durante la preparación o la escritura (P3-16) | Dos invocaciones del servicio de alta pierden el acuse JDBC tras el commit real de la primera lectura (claves) o de la segunda (coincidencia fiscal). Ambas devuelven `TemporarilyUnavailable`, con el número esperado de commits, cero filas y sin entrar en el puerto de escritura. En el caso de escritura se pierde el acuse después de actualizar el epoch. El resultado es `OutcomeUncertain` y una conexión independiente observa un único incremento. |
+| Retirada de la clave de cifrado (P3-08) | Se interrumpe el recifrado tras la empresa y se reconstruyen los adapters. La retirada falla mientras el alta depende de v1. Otras dos variantes dejan un único campo bajo v1, el nombre comercial de la empresa o el correo del alta. La verificación autentica todos los campos cifrados presentes con el conjunto de claves restante. Al terminar el recifrado por CAS, se obtiene el conjunto sin v1 y se releen ambas entidades. La comprobación se limita a la base local aislada, con los escritores anteriores detenidos y sin copias externas en este ensayo. |
+| Restauración del agregado (P3-04) | El dominio restaura snapshots producidos por sus transiciones, incluido un fallo justo antes de caducar y una expiración en el límite. Se rechazan `IDENTITY_PENDING` en versión 0, un `FAILED` en el vencimiento o después, y un `EXPIRED` prematuro. La prueba del repositorio relee primero el alta válida y luego rechaza las dos incoherencias reproducidas por el PO en filas PostgreSQL. La restauración solo recibe datos admitidos. |
+| Plazo del dataset (P3-15) | La prueba de restauración conserva el vencimiento individual y purga la fila expirada. Una segunda prueba aplica el plazo desde el inicio del dataset. A P7D menos un microsegundo observa el alta más reciente, la copia restaurada, el dump y los ficheros de claves. Exactamente en P7D comprueba su eliminación antes de salir del bloque. El cierre incondicional del ensayo vuelve a ejecutar la limpieza aunque falle una aserción. |
+
+Validación local del árbol corregido con OpenJDK 21.0.13.1 y PostgreSQL 16.16. `npm run server:test` contabilizó 508 pruebas, 0 fallos, 0 errores y 1 benchmark BCrypt omitido. La ejecución completa de `npm run server:verify` pasó con los mismos recuentos tras reintentos por colisiones de puertos de Docker rootless. La suite contiene 35 casos de persistencia E3 y 1 de actualización desde H02. ArchUnit pasó sus 18 comprobaciones en una ejecución específica y `git diff --check` pasó en el árbol de trabajo y en el índice.
+
+El SHA-256 del diff funcional de esta corrección es `f3860095324b52cb00bc06e232d0da531f110c3524a0e0c22d4d689b35ffbaad`, reproducible con `git diff --binary --full-index --no-renames 5d625bb HEAD -- server | sha256sum`.
+
+[Pruebas PostgreSQL](../../server/src/test/java/com/propractix/organization/adapter/out/persistence/CompanyPersistenceTest.java) · [Pruebas de restauración del dominio](../../server/src/test/java/com/propractix/organization/domain/model/CompanyOnboardingTest.java)
+
+## Ejecución inicial sobre `5d625bb`
+
 
 OpenJDK 21.0.13.1, Maven Wrapper 3.9.16, Docker local y Testcontainers con PostgreSQL 16.16. V3 crea las cinco tablas de organización. V4 crea las dos tablas de avisos de compliance. Flyway deja estas tablas vacías. Los repositorios de E3 solo se componen en el ensayo local. El submit durable con outbox y auditoría corresponde a E4.
 
@@ -17,9 +33,9 @@ La fixture está en los recursos de prueba. El cargador exige los 3008 bytes can
 | Compatibilidad del servidor H02 anterior | 1 prueba de publicación y consulta paginada superada con el servidor de `f387f260acc0b32ed8a85373cf12d45476371ebe` sobre V4. |
 | `git diff --check` y revisión del índice | Correctos. Las migraciones V1/V2 coinciden con la base. |
 
-El contenido funcional puede identificarse antes y después del commit con `git diff --binary --full-index --no-renames c8ae00a HEAD -- server | sha256sum`. SHA-256 del diff validado: `5c78669d8160afb9d9f3c9df3241ccff9c05b21413efe935319283b5e346e90c`.
+El contenido funcional inicial se identifica con `git diff --binary --full-index --no-renames c8ae00a 5d625bb -- server | sha256sum`. SHA-256 del diff validado: `5c78669d8160afb9d9f3c9df3241ccff9c05b21413efe935319283b5e346e90c`.
 
-## Matriz P3
+## Matriz P3 de la ejecución inicial
 
 Cada suite ejecutó 29 casos de repositorio y 1 de actualización de esquema. Los métodos de integración incluyen el identificador P3 en su nombre. P3-01 también se comprueba al inicializar la base vacía. [Pruebas de repositorios](../../server/src/test/java/com/propractix/organization/adapter/out/persistence/CompanyPersistenceTest.java) · [Prueba de actualización](../../server/src/test/java/com/propractix/organization/adapter/out/persistence/CompanySchemaUpgradeTest.java)
 
@@ -39,7 +55,7 @@ Cada suite ejecutó 29 casos de repositorio y 1 de actualización de esquema. Lo
 | P3-13 | La resolución comprueba ambos textos y metadatos. Catorce variantes ejercitan ausencia, vigencia, estado, finalidad, ámbito, jurisdicción, ambigüedad, bytes, locale y referencia cliente. Cada rechazo deja cero escrituras personales. |
 | **P3-13a** | Se descifra con el contexto del alta y se recalcula un lote para ambas claves. Se rechazan el envelope de origen como preparación transitoria y la versión de fila obsoleta. La empresa obtiene otro ciphertext y el mismo perfil e idioma. Suspender el aviso en compliance conserva la evidencia original del alta. |
 | P3-14 | El límite P7D se ensaya antes, exactamente en el borde y después. Se rechaza una asociación que caduca con la transacción abierta. La expiración y purga repetidas son idempotentes. Se prueban FAILED, EXPIRED y un snapshot sintético READY. La otra alta y la empresa asociada sobreviven. |
-| P3-15 | Se restaura un `pg_dump` en una base privada conservando el plazo original. La purga elimina las huellas del alta vencida. Al alcanzar el límite del dataset se descarta la copia completa, incluida otra solicitud individualmente vigente. Se comprueban la ausencia de la base restaurada, del dump y de los ficheros temporales de claves. La inspección final de Docker registró cero contenedores Testcontainers restantes. |
+| P3-15 | Se restaura un `pg_dump` en una base privada conservando el plazo original. La purga elimina las huellas del alta vencida. El bloque de limpieza final descarta la copia completa, incluida otra solicitud individualmente vigente. Esta ejecución inicial no distinguía el plazo del dataset de la limpieza final. Se comprueban la ausencia de la base restaurada, del dump y de los ficheros temporales de claves. La inspección final de Docker registró cero contenedores Testcontainers restantes. |
 | P3-16 | Se pierde el acuse después de un commit real. El repositorio devuelve incertidumbre. Se observa un solo intento y una única actualización confirmada en PostgreSQL. La prueba cubre la frontera de repositorio de E3. |
 
 ## Rollback de aplicación y limpieza

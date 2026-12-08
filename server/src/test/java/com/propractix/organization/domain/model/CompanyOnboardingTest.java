@@ -20,6 +20,48 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class CompanyOnboardingTest {
     @Test
+    void restoresSnapshotsProducedByTheDomainAtEachTransition() {
+        var model = submitted();
+        assertRestores(model);
+        model.recordRoutingResult(EmailDomainRoutingResult.NO_MAIL_ROUTE, AT);
+        assertRestores(model);
+        model.awaitIdentity(AT);
+        assertRestores(model);
+        model.awaitEmailVerification(company(), AT.plusSeconds(1));
+        assertRestores(model);
+        model.fail(model.expiresAt().minusNanos(1));
+        assertRestores(model);
+        var expired = submitted();
+        expired.expire(expired.expiresAt());
+        assertRestores(expired);
+    }
+
+    private void assertRestores(CompanyOnboarding model) {
+        var restored = CompanyOnboarding.restore(model.id(), model.profile(), model.administratorEmail(),
+                model.admissionPolicy(), model.initialLocale(), model.submittedAt(), model.expiresAt(),
+                model.lastChangedAt(), model.status(), model.version(), model.tenantId(), model.routingResult());
+        assertEquals(model.version(), restored.version());
+        assertEquals(model.status(), restored.status());
+        assertEquals(model.lastChangedAt(), restored.lastChangedAt());
+        assertEquals(model.tenantId(), restored.tenantId());
+        assertEquals(model.routingResult(), restored.routingResult());
+        assertEquals(model.profile(), restored.profile());
+        assertEquals(model.initialLocale(), restored.initialLocale());
+        assertEquals(model.admissionPolicy(), restored.admissionPolicy());
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "IDENTITY_PENDING,0,0", "SUBMITTED,0,1", "FAILED,1,604800", "FAILED,1,604801", "EXPIRED,1,604799"
+    })
+    void rejectsUnreachablePersistedSnapshot(CompanyOnboarding.Status status, long version, long changedSeconds) {
+        var model = submitted();
+        assertThrows(IllegalArgumentException.class, () -> CompanyOnboarding.restore(model.id(), model.profile(),
+                model.administratorEmail(), model.admissionPolicy(), model.initialLocale(), AT, model.expiresAt(),
+                AT.plusSeconds(changedSeconds), status, version, Optional.empty(), Optional.empty()));
+    }
+
+    @Test
     void startsSubmittedWithFixedOwnerRoleAndNoTenantOrRouteInference() {
         var onboarding = submitted();
         assertEquals(CompanyOnboarding.Status.SUBMITTED, onboarding.status());
