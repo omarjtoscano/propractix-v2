@@ -1,6 +1,11 @@
 # I1-H03 E3 — Evidencia local de persistencia del alta empresarial
 
-El PO confirmó el 7 de diciembre de 2026 la implementación local desde `c8ae00a9a593e4d35bdd4c23246409b3f694883f` en `feature/i1-h03-e3-company-persistence`. E1 y E2 continúan `ACCEPTED`. H03 y E3 están `IN_PROGRESS`. E4 y posteriores están `NOT_AUTHORIZED / NOT_STARTED`. B0, P0, E0 y la entrada S0 de H03 siguen pendientes. CL0 permanece `PENDING`. El PO verificará CI, Trivy y Build OCI sobre el SHA publicado. [Diseño y matriz aprobados](../plans/i1-h03-e3-persistence-design.md)
+## Aceptación funcional del Product Owner — 8 de diciembre de 2026
+
+El Product Owner acepta I1-H03 E3 el 2026-12-08 sobre `e3ac8f47dd3af7c5ed79985d173403d71395f2c9` y confirma CI, Trivy y Build OCI en verde para ese SHA funcional. E1, E2 y E3 `ACCEPTED`. H03 `IN_PROGRESS`. E4 y posteriores `NOT_AUTHORIZED / NOT_STARTED`. `CL0_CLOUD_STAGING` sigue `PENDING`. B0, P0, E0 y la entrada S0 de H03 siguen pendientes. El PO verificará de nuevo los checks sobre el commit documental antes de fusionar la [Draft PR #27](https://github.com/omarjtoscano/propractix-v2/pull/27).
+
+La revisión técnica asistida por Codex en este chat identificó cuatro hallazgos sobre `5d625bb` y aportó las correcciones y las pruebas descritas abajo. La ejecución local reportó 508 pruebas por suite con 0 fallos, 0 errores y 1 benchmark BCrypt omitido. La aceptación y la confirmación de los checks remotos corresponden al PO. [Diseño y matriz aprobados](../plans/i1-h03-e3-persistence-design.md)
+
 
 ## Correcciones de la revisión de `5d625bb` — 8 de diciembre de 2026
 
@@ -13,7 +18,7 @@ El PO confirmó el 7 de diciembre de 2026 la implementación local desde `c8ae00
 
 Validación local del árbol corregido con OpenJDK 21.0.13.1 y PostgreSQL 16.16. `npm run server:test` contabilizó 508 pruebas, 0 fallos, 0 errores y 1 benchmark BCrypt omitido. La ejecución completa de `npm run server:verify` pasó con los mismos recuentos tras reintentos por colisiones de puertos de Docker rootless. La suite contiene 35 casos de persistencia E3 y 1 de actualización desde H02. ArchUnit pasó sus 18 comprobaciones en una ejecución específica y `git diff --check` pasó en el árbol de trabajo y en el índice.
 
-El SHA-256 del diff funcional de esta corrección es `f3860095324b52cb00bc06e232d0da531f110c3524a0e0c22d4d689b35ffbaad`, reproducible con `git diff --binary --full-index --no-renames 5d625bb HEAD -- server | sha256sum`.
+El SHA-256 del diff funcional de esta corrección es `f3860095324b52cb00bc06e232d0da531f110c3524a0e0c22d4d689b35ffbaad`, reproducible con `git diff --binary --full-index --no-renames 5d625bb e3ac8f47dd3af7c5ed79985d173403d71395f2c9 -- server | sha256sum`.
 
 [Pruebas PostgreSQL](../../server/src/test/java/com/propractix/organization/adapter/out/persistence/CompanyPersistenceTest.java) · [Pruebas de restauración del dominio](../../server/src/test/java/com/propractix/organization/domain/model/CompanyOnboardingTest.java)
 
